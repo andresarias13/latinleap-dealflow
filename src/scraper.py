@@ -4,20 +4,33 @@ import gspread
 from google.oauth2.service_account import Credentials
 
 SHEET_NAME = "Latin Leap - Dealflow Automatizado"
-HEADERS = ["Fecha", "Nombre Startup", "Descripción", "País", "Sector", "Etapa", "Fundadores", "Twitter Founders", "Website", "Fuente", "Link", "Score"]
-
-LATAM_KEYWORDS = ["colombia","mexico","méxico","argentina","chile","peru","perú","uruguay","ecuador","bolivia","costa rica","panama","panamá","venezuela","guatemala","latam","latin america","latinoamerica","latinoamérica","america latina","américa latina"]
+HEADERS = ["Fecha", "Nombre Startup", "Descripción", "País", "Sector", "Etapa", "Fundadores", "Twitter", "Website", "Fuente", "Link", "Score"]
 
 SECTORES = {
     "fintech":["fintech","pagos","payment","neobank","lending","credito","wallet","banking","remesas"],
     "edtech":["edtech","educacion","educación","learning","escuela","curso"],
     "healthtech":["healthtech","salud","health","medico","telemedicina"],
     "agritech":["agritech","agricultura","agro","farming"],
-    "logistics":["logistica","logística","delivery","envios","supply chain","transporte"],
+    "logistics":["logistica","logística","delivery","envios","supply chain"],
     "saas/b2b":["saas","b2b","software","enterprise","erp","crm"],
     "ecommerce":["ecommerce","marketplace","tienda","retail"],
     "climatetech":["climate","sostenible","verde","green","energia renovable"],
     "proptech":["proptech","inmobiliaria","real estate","vivienda"],
+}
+
+PAISES = {
+    "colombia":"Colombia","bogota":"Colombia","medellin":"Colombia","bogotá":"Colombia","medellín":"Colombia","cali":"Colombia",
+    "mexico":"México","méxico":"México","cdmx":"México","monterrey":"México","guadalajara":"México",
+    "argentina":"Argentina","buenos aires":"Argentina","córdoba":"Argentina","cordoba":"Argentina",
+    "chile":"Chile","santiago":"Chile",
+    "peru":"Perú","perú":"Perú","lima":"Perú",
+    "uruguay":"Uruguay","montevideo":"Uruguay",
+    "ecuador":"Ecuador","quito":"Ecuador","guayaquil":"Ecuador",
+    "bolivia":"Bolivia","la paz":"Bolivia",
+    "costa rica":"Costa Rica","san jose":"Costa Rica",
+    "panama":"Panamá","panamá":"Panamá",
+    "venezuela":"Venezuela","caracas":"Venezuela",
+    "guatemala":"Guatemala","paraguay":"Paraguay",
 }
 
 def conectar_sheet():
@@ -27,7 +40,8 @@ def conectar_sheet():
     )
     client = gspread.authorize(creds)
     sheet = client.open(SHEET_NAME).sheet1
-    if sheet.row_values(1) != HEADERS:
+    primera = sheet.row_values(1)
+    if not primera or primera[0] != "Fecha":
         sheet.clear()
         sheet.append_row(HEADERS)
         sheet.format("A1:L1", {"textFormat":{"bold":True},"backgroundColor":{"red":0.1,"green":0.4,"blue":0.2}})
@@ -35,26 +49,13 @@ def conectar_sheet():
 
 def nombres_existentes(sheet):
     try:
-        vals = sheet.col_values(2)
-        return {v.lower().strip() for v in vals[1:] if v}
+        return {v.lower().strip() for v in sheet.col_values(2)[1:] if v}
     except:
         return set()
 
 def detectar_pais(texto):
     texto = texto.lower()
-    mapa = {
-        "colombia":"Colombia","bogota":"Colombia","medellin":"Colombia","bogotá":"Colombia",
-        "mexico":"México","méxico":"México","cdmx":"México","monterrey":"México",
-        "argentina":"Argentina","buenos aires":"Argentina",
-        "chile":"Chile","santiago":"Chile",
-        "peru":"Perú","perú":"Perú","lima":"Perú",
-        "uruguay":"Uruguay","montevideo":"Uruguay",
-        "ecuador":"Ecuador","quito":"Ecuador",
-        "bolivia":"Bolivia","costa rica":"Costa Rica",
-        "panama":"Panamá","panamá":"Panamá",
-        "venezuela":"Venezuela","guatemala":"Guatemala",
-    }
-    for kw, pais in mapa.items():
+    for kw, pais in PAISES.items():
         if kw in texto:
             return pais
     return None
@@ -66,37 +67,27 @@ def detectar_sector(texto):
             return sector
     return "tech"
 
-def calcular_score(texto, pais):
-    score = 5
-    if pais and pais != "LATAM": score += 1
-    texto = texto.lower()
-    if any(w in texto for w in ["pre-seed","preseed","seed","ronda","funding","raising","levantando"]):
-        score += 2
-    if any(w in texto for w in ["saas","b2b","fintech","edtech","healthtech"]):
-        score += 1
-    if any(w in texto for w in ["series b","series c","ipo","unicorn","unicornio"]):
-        score -= 4
-    return max(1, min(10, score))
+def score(texto, pais):
+    s = 5
+    if pais: s += 1
+    t = texto.lower()
+    if any(w in t for w in ["pre-seed","preseed","seed","raising","levantando","ronda"]): s += 2
+    if any(w in t for w in ["saas","b2b","fintech","edtech","healthtech"]): s += 1
+    if any(w in t for w in ["series b","series c","ipo","unicorn"]): s -= 4
+    return max(1, min(10, s))
 
 def guardar(sheet, startups, existentes):
     agregados = 0
     for s in startups:
         nombre = s.get("nombre","").strip()
-        if not nombre or nombre.lower() in existentes:
+        if not nombre or len(nombre) < 2 or nombre.lower() in existentes:
             continue
         sheet.append_row([
             datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-            nombre,
-            s.get("descripcion","")[:300],
-            s.get("pais",""),
-            s.get("sector",""),
-            s.get("etapa","Pre-seed / Seed"),
-            s.get("fundadores",""),
-            s.get("twitter_founders",""),
-            s.get("website",""),
-            s.get("fuente",""),
-            s.get("link",""),
-            s.get("score",5),
+            nombre, s.get("descripcion","")[:300],
+            s.get("pais",""), s.get("sector",""), s.get("etapa","Pre-seed / Seed"),
+            s.get("fundadores",""), s.get("twitter",""),
+            s.get("website",""), s.get("fuente",""), s.get("link",""), s.get("score",5),
         ])
         existentes.add(nombre.lower())
         agregados += 1
@@ -108,216 +99,216 @@ def buscar_producthunt():
     if not token:
         print("Sin token ProductHunt")
         return []
-    
     print("🔍 ProductHunt...")
     resultados = []
+    # Buscar por tópicos relevantes para LATAM
+    topics_queries = ["latin-america", "colombia", "mexico", "argentina", "chile", "brazil", "latam"]
     
-    # Buscar posts recientes y filtrar LATAM
-    query = """
-    {
-      posts(order: NEWEST, first: 100) {
-        edges {
-          node {
-            name
-            tagline
-            description
-            url
-            website
-            createdAt
-            topics { edges { node { name } } }
-            makers { 
-              edges { 
-                node { 
-                  name 
-                  twitterUsername
-                  websiteUrl
-                  headline
-                } 
-              } 
-            }
-          }
-        }
-      }
-    }
-    """
-    
-    try:
-        resp = requests.post(
-            "https://api.producthunt.com/v2/api/graphql",
-            json={"query": query},
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            timeout=20
-        )
-        posts = resp.json().get("data",{}).get("posts",{}).get("edges",[])
-    except Exception as e:
-        print(f"  Error PH: {e}")
-        return []
-
-    for edge in posts:
-        node = edge.get("node", {})
-        nombre = node.get("name","")
-        tagline = node.get("tagline","")
-        desc = node.get("description","") or tagline
-        website = node.get("website","") or ""
-        link = node.get("url","")
-        topics = [t["node"]["name"] for t in node.get("topics",{}).get("edges",[])]
-        makers = node.get("makers",{}).get("edges",[])
-        
-        fundadores = []
-        twitters = []
-        founders_pais = []
-        
-        for m in makers:
-            mn = m.get("node",{})
-            fundadores.append(mn.get("name",""))
-            if mn.get("twitterUsername"):
-                twitters.append(f"@{mn['twitterUsername']}")
-            headline = mn.get("headline","") or ""
-            founders_pais.append(headline)
-        
-        # Texto completo para análisis
-        texto_completo = f"{nombre} {tagline} {desc} {' '.join(topics)} {' '.join(founders_pais)}".lower()
-        
-        # Filtrar: debe mencionar LATAM
-        pais = detectar_pais(texto_completo)
-        if not pais:
-            # También revisar si algún founder menciona LATAM en su bio
-            for fp in founders_pais:
-                pais = detectar_pais(fp)
-                if pais:
-                    break
-        
-        if not pais:
-            continue
-            
-        # Filtrar: no debe ser empresa ya establecida (sin "series", "unicorn")
-        if any(w in texto_completo for w in ["series b","series c","series d","ipo"]):
-            continue
-
-        sector = detectar_sector(texto_completo)
-        score = calcular_score(texto_completo, pais)
-
-        resultados.append({
-            "nombre": nombre,
-            "descripcion": tagline[:300],
-            "pais": pais,
-            "sector": sector,
-            "etapa": "Pre-seed / Seed",
-            "fundadores": ", ".join(filter(None, fundadores[:3])),
-            "twitter_founders": ", ".join(twitters[:3]),
-            "website": website,
-            "fuente": "ProductHunt",
-            "link": link,
-            "score": score,
-        })
-
-    print(f"  ✅ {len(resultados)} startups LATAM en ProductHunt")
-    return resultados
-
-def buscar_noticias_inversion():
-    """Busca noticias específicas de rondas de inversión en LATAM — leads concretos"""
-    import xml.etree.ElementTree as ET
-    print("🔍 Noticias de inversión LATAM...")
-    resultados = []
-    seen = set()
-    
-    # Queries muy específicos sobre rondas seed/pre-seed
-    queries = [
-        "startup colombia levantó ronda seed 2025",
-        "startup mexico pre-seed inversion 2025",
-        "startup argentina seed capital 2025",
-        "startup chile levantó fondos 2025",
-        "startup peru seed round 2025",
-        "emprendimiento latinoamerica ronda inversion 2025",
-        "fintech colombia seed 2025",
-        "startup latam pre-seed raises 2025",
-    ]
-    
-    for query in queries:
-        url = f"https://news.google.com/rss/search?q={requests.utils.quote(query)}&hl=es-419&gl=CO&ceid=CO:es-419"
+    for topic in topics_queries:
+        query = f"""
+        {{
+          topic(slug: "{topic}") {{
+            posts(first: 20, order: NEWEST) {{
+              edges {{
+                node {{
+                  name tagline url website
+                  makers {{ edges {{ node {{ name twitterUsername headline }} }} }}
+                  topics {{ edges {{ node {{ name }} }} }}
+                }}
+              }}
+            }}
+          }}
+        }}
+        """
         try:
-            resp = requests.get(url, timeout=10)
-            root = ET.fromstring(resp.content)
-            items = root.findall(".//item")
-            
-            for item in items[:5]:
-                titulo = item.findtext("title","").strip()
-                link = item.findtext("link","").strip()
-                desc = item.findtext("description","").strip()
-                pub = item.findtext("pubDate","")[:16]
-                
-                # Limpiar HTML
-                desc_limpio = re.sub(r'<[^>]+>', '', desc).strip()
-                
-                # Deduplicar
-                key = titulo[:50].lower()
-                if key in seen:
-                    continue
-                seen.add(key)
-                
-                texto = f"{titulo} {desc_limpio}".lower()
-                
-                # Solo si es sobre una startup específica levantando capital
-                es_inversion = any(w in texto for w in [
-                    "levantó","levanto","raised","ronda","seed","pre-seed",
-                    "millones","million","inversión","inversion","capital","funding"
-                ])
-                
-                pais = detectar_pais(texto)
-                
-                if not es_inversion or not pais:
-                    continue
-                
-                # Extraer nombre de startup del título (suele ser lo primero)
-                # Ej: "Startup X levantó $2M en ronda seed"
-                nombre_startup = titulo.split(" levantó")[0].split(" raised")[0].split(" closes")[0].strip()
-                if len(nombre_startup) > 60:
-                    nombre_startup = titulo[:60]
-                
+            resp = requests.post(
+                "https://api.producthunt.com/v2/api/graphql",
+                json={"query": query},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=15
+            )
+            data = resp.json()
+            topic_data = data.get("data", {}).get("topic")
+            if not topic_data:
+                continue
+            posts = topic_data.get("posts", {}).get("edges", [])
+            for edge in posts:
+                node = edge.get("node", {})
+                nombre = node.get("name", "")
+                tagline = node.get("tagline", "")
+                website = node.get("website", "") or ""
+                link = node.get("url", "")
+                makers = node.get("makers", {}).get("edges", [])
+                fundadores = []
+                twitters = []
+                headlines = []
+                for m in makers:
+                    mn = m.get("node", {})
+                    if mn.get("name"): fundadores.append(mn["name"])
+                    if mn.get("twitterUsername"): twitters.append(f"@{mn['twitterUsername']}")
+                    if mn.get("headline"): headlines.append(mn["headline"])
+                texto = f"{nombre} {tagline} {' '.join(headlines)} {topic}".lower()
+                pais = detectar_pais(texto) or "LATAM"
                 sector = detectar_sector(texto)
-                score = calcular_score(texto, pais)
-                
                 resultados.append({
-                    "nombre": nombre_startup,
-                    "descripcion": desc_limpio[:300],
+                    "nombre": nombre,
+                    "descripcion": tagline[:300],
                     "pais": pais,
                     "sector": sector,
                     "etapa": "Pre-seed / Seed",
-                    "fundadores": "",
-                    "twitter_founders": "",
-                    "website": "",
-                    "fuente": "Noticia inversión",
+                    "fundadores": ", ".join(fundadores[:3]),
+                    "twitter": ", ".join(twitters[:3]),
+                    "website": website,
+                    "fuente": "ProductHunt",
                     "link": link,
-                    "score": score,
-                    "notas": f"Pub: {pub}",
+                    "score": score(texto, pais),
                 })
         except Exception as e:
-            print(f"  ⚠️ {query[:30]}: {e}")
-        time.sleep(0.8)
+            print(f"  PH {topic}: {e}")
+        time.sleep(1)
+    print(f"  ✅ ProductHunt: {len(resultados)} startups")
+    return resultados
+
+def buscar_github_founders():
+    """Busca founders LATAM en GitHub que están construyendo startups"""
+    print("🔍 GitHub founders LATAM...")
+    resultados = []
+    token = os.environ.get("GITHUB_TOKEN", "")
+    headers = {"Authorization": f"token {token}"} if token else {}
+    headers["Accept"] = "application/vnd.github.v3+json"
     
-    print(f"  ✅ {len(resultados)} noticias de inversión LATAM")
+    # Buscar repositorios de startups/products en LATAM
+    queries = [
+        "startup colombia fintech in:readme",
+        "startup mexico saas in:readme language:python language:javascript",
+        "emprendimiento argentina tecnologia in:readme",
+        "startup chile b2b saas in:readme",
+        "startup peru fintech edtech in:readme",
+        "latam startup seed in:readme",
+    ]
+    
+    for q in queries:
+        try:
+            resp = requests.get(
+                "https://api.github.com/search/repositories",
+                params={"q": q, "sort": "updated", "order": "desc", "per_page": 10},
+                headers=headers,
+                timeout=10
+            )
+            if resp.status_code != 200:
+                continue
+            items = resp.json().get("items", [])
+            for repo in items:
+                nombre = repo.get("name", "").replace("-", " ").replace("_", " ").title()
+                desc = repo.get("description", "") or ""
+                owner = repo.get("owner", {})
+                login = owner.get("login", "")
+                link = repo.get("html_url", "")
+                homepage = repo.get("homepage", "") or ""
+                texto = f"{nombre} {desc} {q}".lower()
+                pais = detectar_pais(texto)
+                if not pais:
+                    continue
+                sector = detectar_sector(texto)
+                resultados.append({
+                    "nombre": nombre,
+                    "descripcion": desc[:300],
+                    "pais": pais,
+                    "sector": sector,
+                    "etapa": "Pre-seed",
+                    "fundadores": login,
+                    "twitter": "",
+                    "website": homepage,
+                    "fuente": "GitHub",
+                    "link": link,
+                    "score": score(texto, pais),
+                })
+        except Exception as e:
+            print(f"  GH '{q[:30]}': {e}")
+        time.sleep(1)
+    print(f"  ✅ GitHub: {len(resultados)} proyectos")
+    return resultados
+
+def buscar_twitter_founders():
+    """Busca founders LATAM anunciando sus startups en Twitter via Nitter (público)"""
+    print("🔍 Twitter/X founders LATAM...")
+    resultados = []
+    
+    searches = [
+        ("startup colombia seed", "Colombia"),
+        ("startup mexico pre-seed", "México"),
+        ("startup argentina seed", "Argentina"),
+        ("startup chile raising", "Chile"),
+        ("emprendimiento fintech latam", "LATAM"),
+        ("building startup latam b2b", "LATAM"),
+        ("founder latam saas raising", "LATAM"),
+    ]
+    
+    # Usar instancias públicas de Nitter
+    nitter_instances = ["nitter.net", "nitter.it", "nitter.nl"]
+    
+    for query, pais_hint in searches:
+        for instance in nitter_instances:
+            try:
+                url = f"https://{instance}/search?q={requests.utils.quote(query)}&f=tweets"
+                resp = requests.get(url, timeout=8, 
+                                   headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"})
+                if resp.status_code != 200:
+                    continue
+                
+                # Extraer tweets
+                tweets = re.findall(r'class="tweet-content[^"]*"[^>]*>(.*?)</div>', resp.text, re.DOTALL)
+                usernames = re.findall(r'class="username"[^>]*>@([^<]+)<', resp.text)
+                
+                for i, tweet in enumerate(tweets[:5]):
+                    texto_limpio = re.sub(r'<[^>]+>', '', tweet).strip()
+                    if len(texto_limpio) < 20:
+                        continue
+                    username = usernames[i] if i < len(usernames) else ""
+                    texto_full = f"{texto_limpio} {pais_hint}".lower()
+                    pais = detectar_pais(texto_full) or pais_hint
+                    sector = detectar_sector(texto_full)
+                    
+                    # Extraer nombre de startup del tweet
+                    nombre_match = re.search(r'(?:building|launching|lanzando|construyendo)\s+([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)', tweet)
+                    nombre = nombre_match.group(1) if nombre_match else f"Startup @{username}"
+                    
+                    resultados.append({
+                        "nombre": nombre,
+                        "descripcion": texto_limpio[:300],
+                        "pais": pais,
+                        "sector": sector,
+                        "etapa": "Pre-seed",
+                        "fundadores": username,
+                        "twitter": f"@{username}",
+                        "website": "",
+                        "fuente": "Twitter/X",
+                        "link": f"https://twitter.com/{username}",
+                        "score": score(texto_full, pais),
+                    })
+                break  # Si funcionó un instance, no probar otros
+            except Exception as e:
+                continue
+        time.sleep(1)
+    
+    print(f"  ✅ Twitter: {len(resultados)} founders")
     return resultados
 
 def main():
     print(f"\n{'='*50}")
-    print(f"🚀 Latin Leap Dealflow Scraper")
+    print(f"🚀 Latin Leap Dealflow Scraper v3")
     print(f"📅 {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
     print(f"{'='*50}\n")
-
     sheet = conectar_sheet()
     existentes = nombres_existentes(sheet)
     print(f"Base actual: {len(existentes)} startups\n")
-
     todos = []
     todos += buscar_producthunt()
-    todos += buscar_noticias_inversion()
-    
-    # Ordenar por score descendente
+    todos += buscar_github_founders()
+    todos += buscar_twitter_founders()
     todos.sort(key=lambda x: x.get("score", 0), reverse=True)
-    
     print(f"\nTotal encontradas: {len(todos)}")
     agregados = guardar(sheet, todos, existentes)
-    
     print(f"\n{'='*50}")
     print(f"✅ {agregados} startups NUEVAS agregadas")
     print(f"{'='*50}\n")
